@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Avaliação Estrutural BIM</title>
+  <!-- React UMD + Babel (sem build) -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Oxygen, Cantarell, Helvetica Neue, Arial, Noto Sans, Apple Color Emoji, Segoe UI Emoji; background: #fafafa; color: #111; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+    .title { font-size: 22px; font-weight: 700; margin: 0; }
+    .muted { color:#6b7280; font-size: 12px; }
+    .panel { border: 1px solid #e5e7eb; border-radius: 16px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.04); padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .col { flex: 1; min-width: 220px; }
+    .grid { display: grid; gap: 12px; }
+    @media (min-width: 768px){ .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    input, select { width: 100%; border: 1px solid #d1d5db; border-radius: 12px; height: 36px; padding: 0 10px; outline: none; }
+    textarea { width: 100%; border: 1px solid #d1d5db; border-radius: 12px; padding: 10px; min-height: 90px; outline: none; }
+    button { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 12px; border-radius:12px; border:1px solid #e5e7eb; background:#111; color:#fff; cursor:pointer; }
+    button.ghost { background:transparent; border:none; color:#6b7280; }
+    button.outline { background:#fff; color:#111; }
+    .aluno-card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; background: #fff; display:flex; flex-direction: column; gap:10px; }
+    .aluno-top { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .nota-rapida { padding: 10px; background:#f9fafb; border-radius:12px; border:1px dashed #e5e7eb; }
+    .item-card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; background: #fff; display:flex; flex-direction:column; gap:10px; }
+    .item-row { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
+    .item-row .label { color:#6b7280; font-size:12px; }
+    .w-80 { width: 80px; }
+    .w-100 { width: 100px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useEffect, useRef } = React;
+
+    /** Persistência local **/
+    const STORAGE_KEY = "avaliacao-bim-v1"; // ajuste a versão se mudar schema
+
+    function saveState(state){
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch(e){ console.error("Falha ao salvar no localStorage", e); }
+    }
+    function loadState(){
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch(e){ console.error("Falha ao carregar do localStorage", e); return null; }
+    }
+    function downloadJSON(data, filename='avaliacao_bim_backup.json'){
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
+    }
+
+    /** UI primitives **/
+    const Button = ({ children, variant='default', className='', style={}, ...props }) => {
+      const base = {
+        padding:'8px 12px', borderRadius:12, cursor:'pointer',
+        border:'1px solid #e5e7eb', background: '#111', color:'#fff'
+      };
+      if (variant==='outline') Object.assign(base, { background:'#fff', color:'#111' });
+      if (variant==='ghost')   Object.assign(base, { background:'transparent', border:'none', color:'#6b7280' });
+      return <button className={className} style={{...base, ...style}} {...props}>{children}</button>;
+    };
+    const Input = (props) => <input {...props} style={{ width:'100%', height:36, padding:'0 10px', borderRadius:12, border:'1px solid #d1d5db', ...(props.style||{}) }} />;
+
+    function App(){
+      // Estado inicial com fallback para localStorage
+      const initial = loadState();
+      const [alunos, setAlunos] = useState(initial?.alunos ?? ["Aluno 1", "Aluno 2"]);
+      const [novoAluno, setNovoAluno] = useState("");
+
+      const [itens, setItens] = useState(initial?.itens ?? [
+        { id: 1,  nome: "Part A1",  peso: 1.25, aula: "A1", descricao: "Participação na Aula 1: pontualidade, atenção e engajamento." },
+        { id: 2,  nome: "Part A2",  peso: 1.25, aula: "A2", descricao: "Participação na Aula 2: colaboração nas tarefas e dúvidas pertinentes." },
+        { id: 3,  nome: "Part A3",  peso: 1.25, aula: "A3", descricao: "Participação na Aula 3: execução guiada de lajes/escadas/paredes." },
+        { id: 4,  nome: "Part A4",  peso: 1.25, aula: "A4", descricao: "Participação na Aula 4: revisão e ajustes de qualidade do modelo." },
+        { id: 5,  nome: "Part A5",  peso: 1.25, aula: "A5", descricao: "Participação na Aula 5: interação com elementos metálicos e famílias." },
+        { id: 6,  nome: "Part A6",  peso: 1.25, aula: "A6", descricao: "Participação na Aula 6: prática de armaduras e detalhamento básico." },
+        { id: 7,  nome: "Part A7",  peso: 1.25, aula: "A7", descricao: "Participação na Aula 7: montagem de pranchas e organização de vistas." },
+        { id: 8,  nome: "Part A8",  peso: 1.25, aula: "A8", descricao: "Participação na Aula 8: apresentação final e feedback." },
+        { id: 9,  nome: "Modelo A2", peso: 12, aula: "A2", descricao: "Fundações, pilares e vigas: níveis, eixos e famílias corretos; precisão geométrica." },
+        { id: 10, nome: "Modelo A3", peso: 12, aula: "A3", descricao: "Lajes, escadas e paredes com parâmetros, offsets e junções adequados." },
+        { id: 11, nome: "Organ A4",  peso: 8,  aula: "A4", descricao: "Organização: templates, filtros, pranchas, revisões e limpeza de warnings." },
+        { id: 12, nome: "Modelo A5", peso: 8,  aula: "A5", descricao: "Estrutura metálica: perfis, ligações simples, hierarquia e precisão." },
+        { id: 13, nome: "Arm A6", peso: 20, aula: "A6", descricao: "Distribuição, diâmetros, ancoragens e representação conforme boas práticas." },
+        { id: 14, nome: "Doc A7", peso: 30, aula: "A7", descricao: "Prancha A1 com cortes, vistas, cotas, tabelas e carimbo padronizado." }
+      ]);
+
+      const [notas, setNotas] = useState(initial?.notas ?? {});
+
+      // Persistência automática (debounced)
+      const saveTimeout = useRef(null);
+      useEffect(()=>{
+        if (saveTimeout.current) clearTimeout(saveTimeout.current);
+        saveTimeout.current = setTimeout(()=>{
+          saveState({ alunos, itens, notas });
+        }, 300);
+      }, [alunos, itens, notas]);
+
+      const pesoTotal = useMemo(() => itens.reduce((acc, i) => acc + (Number(i.peso) || 0), 0), [itens]);
+
+      const calcularFinal = (aluno) => {
+        if (!aluno) return "-";
+        const soma = itens.reduce((acc, it) => {
+          const v = Number(notas?.[aluno]?.[it.id] ?? 0);
+          const clamp = Math.max(0, Math.min(10, v));
+          return acc + (clamp / 10) * (Number(it.peso) || 0);
+        }, 0);
+        return soma.toFixed(2);
+      };
+
+      const removerAluno = (nome) => {
+        setAlunos(alunos.filter(a => a !== nome));
+        setNotas(prev => { const c = { ...prev }; delete c[nome]; return c; });
+      };
+
+      const adicionarAluno = () => {
+        const n = (novoAluno || "").trim();
+        if (!n || alunos.includes(n)) return;
+        setAlunos([...alunos, n]);
+        setNovoAluno("");
+      };
+
+      const atualizarNota = (aluno, itemId, valor) => setNotas(prev => ({
+        ...prev,
+        [aluno]: { ...(prev[aluno] || {}), [itemId]: valor === '' ? '' : Number(valor) }
+      }));
+
+      // aulas (para selects)
+      const aulasOrdenadas = useMemo(() => {
+        const map = new Map();
+        itens.forEach(i => { const a = i.aula || "A?"; if (!map.has(a)) map.set(a, []); map.get(a).push(i); });
+        const order = (ax) => { const n = Number(String(ax).replace(/[^0-9]/g, "")); return isNaN(n) ? 999 : n; };
+        return Array.from(map.entries()).sort((a,b)=>order(a[0]) - order(b[0]));
+      }, [itens]);
+
+      // Export CSV
+      const exportarCSV = () => {
+        const header = ["Aluno", ...itens.map(i => i.nome), "Nota Final (0-100)"];
+        const pesos  = ["[PESOS %]", ...itens.map(i => String(i.peso)), "100"];
+        const aulas  = ["[AULA]", ...itens.map(i => i.aula || ""), "—"];
+        const descr  = ["[DESCRIÇÃO]", ...itens.map(i => (i.descricao || "").replaceAll("\n"," ")), "—"];
+        const rows = alunos.map(aluno => {
+          const linha = [aluno];
+          itens.forEach(i => linha.push(notas?.[aluno]?.[i.id] ?? ""));
+          linha.push(calcularFinal(aluno));
+          return linha;
+        });
+        const all = [header, pesos, aulas, descr, ...rows];
+        const csv = all.map(r => r.map(cell => `"${String(cell).replaceAll('"','""')}"`).join(",")).join("\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href = url; a.download = "avaliacao_bim_notas.csv"; a.click(); URL.revokeObjectURL(url);
+      };
+
+      // Backup/Restore
+      const fileInputRef = useRef(null);
+      const exportarJSON = () => downloadJSON({ alunos, itens, notas });
+      const importarJSON = (file) => {
+        const reader = new FileReader();
+        reader.onload = (e)=>{
+          try {
+            const data = JSON.parse(e.target.result);
+            if (Array.isArray(data.alunos) && Array.isArray(data.itens) && typeof data.notas === 'object'){
+              setAlunos(data.alunos);
+              setItens(data.itens);
+              setNotas(data.notas);
+              saveState(data);
+              alert("Backup restaurado com sucesso!");
+            } else {
+              alert("Arquivo inválido.");
+            }
+          } catch(err){ alert("Falha ao ler o arquivo."); }
+        };
+        reader.readAsText(file);
+      };
+      const limparLocal = () => {
+        if (confirm("Tem certeza que deseja limpar TODOS os dados locais?")){
+          localStorage.removeItem(STORAGE_KEY);
+          setAlunos(["Aluno 1", "Aluno 2"]);
+          setItens([
+            { id: 1,  nome: "Part A1",  peso: 1.25, aula: "A1", descricao: "Participação na Aula 1: pontualidade, atenção e engajamento." },
+            { id: 2,  nome: "Part A2",  peso: 1.25, aula: "A2", descricao: "Participação na Aula 2: colaboração nas tarefas e dúvidas pertinentes." },
+            { id: 3,  nome: "Part A3",  peso: 1.25, aula: "A3", descricao: "Participação na Aula 3: execução guiada de lajes/escadas/paredes." },
+            { id: 4,  nome: "Part A4",  peso: 1.25, aula: "A4", descricao: "Participação na Aula 4: revisão e ajustes de qualidade do modelo." },
+            { id: 5,  nome: "Part A5",  peso: 1.25, aula: "A5", descricao: "Participação na Aula 5: interação com elementos metálicos e famílias." },
+            { id: 6,  nome: "Part A6",  peso: 1.25, aula: "A6", descricao: "Participação na Aula 6: prática de armaduras e detalhamento básico." },
+            { id: 7,  nome: "Part A7",  peso: 1.25, aula: "A7", descricao: "Participação na Aula 7: montagem de pranchas e organização de vistas." },
+            { id: 8,  nome: "Part A8",  peso: 1.25, aula: "A8", descricao: "Participação na Aula 8: apresentação final e feedback." },
+            { id: 9,  nome: "Modelo A2", peso: 12, aula: "A2", descricao: "Fundações, pilares e vigas: níveis, eixos e famílias corretos; precisão geométrica." },
+            { id: 10, nome: "Modelo A3", peso: 12, aula: "A3", descricao: "Lajes, escadas e paredes com parâmetros, offsets e junções adequados." },
+            { id: 11, nome: "Organ A4",  peso: 8,  aula: "A4", descricao: "Organização: templates, filtros, pranchas, revisões e limpeza de warnings." },
+            { id: 12, nome: "Modelo A5", peso: 8,  aula: "A5", descricao: "Estrutura metálica: perfis, ligações simples, hierarquia e precisão." },
+            { id: 13, nome: "Arm A6", peso: 20, aula: "A6", descricao: "Distribuição, diâmetros, ancoragens e representação conforme boas práticas." },
+            { id: 14, nome: "Doc A7", peso: 30, aula: "A7", descricao: "Prancha A1 com cortes, vistas, cotas, tabelas e carimbo padronizado." }
+          ]);
+          setNotas({});
+        }
+      };
+
+      // --- Alunos ---
+      const AlunoCard = ({ nome }) => {
+        const [expanded, setExpanded] = useState(false);
+        const [aulaSel, setAulaSel] = useState(aulasOrdenadas[0]?.[0] || "");
+        useEffect(()=>{
+          const keys = aulasOrdenadas.map(([a])=>a);
+          if (!keys.includes(aulaSel)) setAulaSel(keys[0] || "");
+        }, [aulasOrdenadas]);
+
+        return (
+          <div className="aluno-card">
+            <div className="aluno-top">
+              <div>
+                <div style={{fontWeight:600}}>{nome}</div>
+                <div className="muted">Final: {calcularFinal(nome)}</div>
+              </div>
+              <div className="row" style={{gap:6}}>
+                <Button className="outline" variant="outline" onClick={()=>setExpanded(!expanded)}>{expanded ? "Fechar notas" : "Lançar notas"}</Button>
+                <Button className="ghost" variant="ghost" onClick={()=>removerAluno(nome)} title="Excluir">🗑️</Button>
+              </div>
+            </div>
+
+            {expanded && (
+              <div className="nota-rapida">
+                <div className="row" style={{marginBottom:8}}>
+                  <div className="col">
+                    <div className="muted">Aula</div>
+                    <select value={aulaSel} onChange={e=>setAulaSel(e.target.value)}>
+                      {aulasOrdenadas.map(([aula]) => <option key={aula} value={aula}>{aula}</option>)}
+                    </select>
+                  </div>
+                  <div className="col" style={{display:'flex', alignItems:'flex-end', justifyContent:'flex-end'}}>
+                    <div className="muted">Dica: notas 0–10 (passo 0.5)</div>
+                  </div>
+                </div>
+                <div className="grid grid-2">
+                  {aulasOrdenadas.filter(([a])=>a===aulaSel).flatMap(([a, its]) => its).map(it => (
+                    <div key={it.id} className="item-card">
+                      <div style={{fontWeight:600}}>{it.nome} <span className="muted">({it.peso}% peso)</span></div>
+                      <Input
+                        type="number" min="0" max="10" step="0.5"
+                        value={notas?.[nome]?.[it.id] ?? ""}
+                        onChange={e=>atualizarNota(nome, it.id, e.target.value)}
+                        placeholder="0–10"
+                      />
+                      <div className="muted">{it.descricao}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      // --- Itens ---
+      const [novoItem, setNovoItem] = useState("");
+      const adicionarItem = () => {
+        const label = (novoItem || "").trim(); if (!label) return;
+        const id = Date.now();
+        setItens([...itens, { id, nome: label, peso: 0, aula: "A?", descricao: "Descrição do item (edite conforme sua avaliação)." }]);
+        setNovoItem("");
+      };
+      const removerItem = (id) => {
+        setItens(itens.filter(i => i.id !== id));
+        setNotas(prev => {
+          const c = { ...prev };
+          Object.keys(c).forEach(aluno => { if (c[aluno]?.[id] !== undefined) { const g = { ...c[aluno] }; delete g[id]; c[aluno] = g; } });
+          return c;
+        });
+      };
+      const renomearItem = (id, novoNome) => setItens(itens.map(i => i.id === id ? { ...i, nome: novoNome } : i));
+      const atualizarAula = (id, aula) => setItens(itens.map(i => i.id === id ? { ...i, aula } : i));
+      const atualizarPeso = (id, novoPeso) => setItens(itens.map(i => i.id === id ? { ...i, peso: isNaN(parseFloat(novoPeso)) ? 0 : parseFloat(novoPeso) } : i));
+      const atualizarDescricao = (id, novaDescricao) => setItens(itens.map(i => i.id === id ? { ...i, descricao: novaDescricao } : i));
+
+      // Painel de Notas Dinâmico (atalho geral)
+      function NotasDinamico(){
+        const [alunoSelecionado, setAlunoSelecionado] = useState(alunos[0] || "");
+        const [aulaSelecionada, setAulaSelecionada] = useState(aulasOrdenadas[0]?.[0] || "");
+
+        useEffect(()=>{ if (!alunos.includes(alunoSelecionado)) setAlunoSelecionado(alunos[0] || ""); }, [alunos]);
+        useEffect(()=>{
+          const aulasKeys = aulasOrdenadas.map(([a])=>a);
+          if (!aulasKeys.includes(aulaSelecionada)) setAulaSelecionada(aulasKeys[0] || "");
+        }, [aulasOrdenadas]);
+
+        const itensDaAulaSelecionada = useMemo(()=> itens.filter(i => (i.aula || "") === aulaSelecionada), [itens, aulaSelecionada]);
+
+        const atualizarNotaND = (aluno, itemId, valor) => setNotas(prev => ({
+          ...prev,
+          [aluno]: { ...(prev[aluno] || {}), [itemId]: valor === '' ? '' : Number(valor) }
+        }));
+
+        return (
+          <div className="grid" style={{gap:12}}>
+            <div className="row">
+              <div className="col">
+                <div className="muted">Aluno</div>
+                <select className="col" value={alunoSelecionado} onChange={(e)=>setAlunoSelecionado(e.target.value)}>
+                  {alunos.map(a => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </div>
+              <div className="col">
+                <div className="muted">Aula</div>
+                <select className="col" value={aulaSelecionada} onChange={(e)=>setAulaSelecionada(e.target.value)}>
+                  {aulasOrdenadas.map(([aula]) => <option key={aula} value={aula}>{aula}</option>)}
+                </select>
+              </div>
+              <div className="col" style={{display:'flex', alignItems:'flex-end'}}>
+                <div className="muted">Nota final de <b>{alunoSelecionado || '—'}</b>: <b>{alunoSelecionado ? calcularFinal(alunoSelecionado) : '—'}</b></div>
+              </div>
+            </div>
+
+            {itensDaAulaSelecionada.length === 0 ? (
+              <div className="muted">Nenhum item cadastrado para {aulaSelecionada || 'esta aula'}.</div>
+            ) : (
+              <div className="grid grid-3">
+                {itensDaAulaSelecionada.map((it) => (
+                  <div key={it.id} className="item-card">
+                    <div style={{fontWeight:600}}>{it.nome} <span className="muted">({it.peso}% peso)</span></div>
+                    <Input
+                      type="number" min="0" max="10" step="0.5"
+                      value={notas?.[alunoSelecionado]?.[it.id] ?? ""}
+                      onChange={e=>atualizarNotaND(alunoSelecionado, it.id, e.target.value)}
+                      placeholder="0–10"
+                    />
+                    <div className="muted">{it.descricao}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      return (
+        <div className="container">
+          <div className="row" style={{justifyContent:'space-between', alignItems:'center', margin-bottom: 8}}>
+            <h1 className="title">📊 Avaliação Estrutural BIM</h1>
+            <div className="row" style={{gap:8}}>
+              <div className="muted" style={{display:'flex', alignItems:'center'}}>Peso total: <b style={{marginLeft:6, color: Math.round(pesoTotal)===100 ? '#166534' : '#b91c1c'}}>{pesoTotal.toFixed(2)}%</b></div>
+              <Button className="outline" variant="outline" onClick={exportarCSV} title="Exportar notas para planilha">Exportar CSV</Button>
+              <Button className="outline" variant="outline" onClick={()=>downloadJSON({alunos,itens,notas})} title="Salvar backup em JSON">Backup (.json)</Button>
+              <Button className="outline" variant="outline" onClick={()=>fileInputRef.current.click()} title="Restaurar backup JSON">Restaurar</Button>
+              <input type="file" ref={fileInputRef} accept="application/json" style={{display:'none'}} onChange={e=>{ if(e.target.files?.[0]) importarJSON(e.target.files[0]); e.target.value=''; }} />
+              <Button className="ghost" variant="ghost" onClick={limparLocal} title="Limpar dados locais">🗑️ Limpar dados</Button>
+            </div>
+          </div>
+
+          {/* Painel de Alunos */}
+          <div className="panel">
+            <div className="row">
+              <div className="col"><Input placeholder="Nome do aluno" value={novoAluno} onChange={e=>setNovoAluno(e.target.value)} /></div>
+              <Button onClick={adicionarAluno}>Adicionar Aluno</Button>
+            </div>
+            <div className="grid grid-3">
+              {alunos.map(a => <AlunoCard key={a} nome={a} /> )}
+            </div>
+          </div>
+
+          {/* Painel de Notas Dinâmico */}
+          <div className="panel">
+            <div className="muted" style={{marginBottom:8}}>Lançamento de notas por aluno e por aula (atalho geral)</div>
+            <NotasDinamico />
+          </div>
+
+          {/* Painel de Itens */}
+          <div className="panel">
+            <div className="row">
+              <div className="col"><Input placeholder="Nome do item (ex.: Modelo A2)" value={novoItem} onChange={e=>setNovoItem(e.target.value)} /></div>
+              <Button onClick={adicionarItem}>Adicionar Item</Button>
+            </div>
+
+            <div className="grid grid-3">
+              {itens.map((item) => (
+                <div key={item.id} className="item-card">
+                  <div className="row" style={{alignItems:'center'}}>
+                    <div className="col"><Input value={item.nome} onChange={e=>renomearItem(item.id, e.target.value)} /></div>
+                    <Button className="ghost" variant="ghost" onClick={()=>removerItem(item.id)} title="Excluir">🗑️</Button>
+                  </div>
+                  <div className="row" style={{alignItems:'center'}}>
+                    <div className="row" style={{alignItems:'center', gap:6}}>
+                      <span className="muted">Aula</span>
+                      <Input value={item.aula} onChange={e=>atualizarAula(item.id, e.target.value)} placeholder="A1" style={{width:80}} />
+                    </div>
+                    <div className="row" style={{alignItems:'center', gap:6}}>
+                      <span className="muted">Peso</span>
+                      <Input type="number" min="0" step="0.25" value={item.peso} onChange={e=>atualizarPeso(item.id, e.target.value)} style={{width:100}} />
+                    </div>
+                  </div>
+                  <textarea value={item.descricao} onChange={e=>atualizarDescricao(item.id, e.target.value)} />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
